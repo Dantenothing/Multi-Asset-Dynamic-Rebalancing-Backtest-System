@@ -13,16 +13,13 @@ st.title("多资产动态再平衡回测系统")
 TICKER_OPTIONS = [
     "BTC-USD", "ETH-USD", "SOL-USD", 
     "SPY", "QQQ", "TLT", "BIL", 
-    "GLD", "PAXG-USD", 
-    "自定义 (Custom Ticker)"
+    "GLD", "PAXG-USD"
 ]
 
 def get_ticker_input(asset_name, default_ticker):
     # Determine default index
     idx = TICKER_OPTIONS.index(default_ticker) if default_ticker in TICKER_OPTIONS else 0
     choice = st.sidebar.selectbox(f"代码 ({asset_name})", TICKER_OPTIONS, index=idx)
-    if choice == "自定义 (Custom Ticker)":
-        return st.sidebar.text_input(f"输入自定义代码 ({asset_name})", value="")
     return choice
 
 # --- Sidebar ---
@@ -105,14 +102,34 @@ run_button = st.sidebar.button("▶ 开始回测 (Run Backtest)")
 # --- Main Logic ---
 @st.cache_data(show_spinner=False)
 def fetch_data(tickers, start, end):
-    data = yf.download(tickers, start=start, end=end)['Close']
-    if isinstance(data, pd.Series):
-        data = data.to_frame(name=tickers[0])
+    try:
+        data = pd.read_csv('historical_data.csv', index_col=0, parse_dates=True)
+    except FileNotFoundError:
+        st.cache_data.clear()
+        raise ValueError("本地数据库 historical_data.csv 未找到。")
+        
+    if data.index.tz is not None:
+        data.index = data.index.tz_localize(None)
+        
+    start_dt = pd.to_datetime(start)
+    end_dt = pd.to_datetime(end)
+    
+    # Filter by date
+    data = data.loc[start_dt:end_dt]
+    
+    # Check if requested tickers exist in local db
+    missing_tickers = [t for t in tickers if t not in data.columns]
+    if missing_tickers:
+        st.cache_data.clear()
+        raise ValueError(f"本地数据库缺少以下资产数据: {missing_tickers}")
+        
+    data = data[tickers]
     data.ffill(inplace=True)
     data.dropna(inplace=True)
+    
     if data.empty:
         st.cache_data.clear()
-        raise ValueError("获取到的价格数据为空，请检查网络连接、日期范围或资产代码是否正确。")
+        raise ValueError("在此日期范围内没有足够的价格数据，请尝试调整回测区间。")
     return data
 
 if run_button:
